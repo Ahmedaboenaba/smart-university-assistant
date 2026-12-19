@@ -2,6 +2,10 @@
 
 A beginner-friendly Python project for a fictional university assistant.
 
+The records in `data/students.csv` and the policies in `data/documents/` are
+fictional demonstration content only. They do not represent real students or
+official university requirements.
+
 ## Set up
 
 Use Python 3.11 or newer. From the project root, create and activate a virtual

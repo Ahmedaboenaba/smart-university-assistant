@@ -1,0 +1,19 @@
+student_id,student_name,course_name,assignment_mark,midterm_mark,final_mark
+SAMPLE-1001,Amira Haddad,Introduction to Programming,92,88,95
+SAMPLE-1002,Omar Nasser,Introduction to Programming,76,71,68
+SAMPLE-1003,Lina Farouk,Introduction to Programming,58,63,61
+SAMPLE-1004,Yusuf Kareem,Introduction to Programming,43,48,39
+SAMPLE-1005,Maya Salim,Data Fundamentals,85,79,82
+SAMPLE-1006,Zayd Rahman,Data Fundamentals,67,72,74
+SAMPLE-1007,Nour Elian,Data Fundamentals,94,91,89
+SAMPLE-1008,Tariq Mansour,Data Fundamentals,51,46,54
+SAMPLE-1009,Salma Rafiq,Academic Writing,81,86,78
+SAMPLE-1010,Adam Qadri,Academic Writing,63,59,66
+SAMPLE-1011,Leila Samir,Academic Writing,39,44,47
+SAMPLE-1012,Rami Jaber,Academic Writing,72,68,75
+SAMPLE-1013,Hana Basri,Principles of Biology,88,92,84
+SAMPLE-1014,Karim Dalia,Principles of Biology,55,61,57
+SAMPLE-1015,Dina Marwan,Principles of Biology,97,95,98
+SAMPLE-1016,Samir Fadel,Foundations of Mathematics,69,74,71
+SAMPLE-1017,Farah Amin,Foundations of Mathematics,48,52,45
+SAMPLE-1018,Malik Tarek,Foundations of Mathematics,77,83,80

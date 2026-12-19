@@ -1,0 +1,33 @@
+FICTIONAL DEMONSTRATION DOCUMENT
+This guide contains illustrative policies only. It is not an official university
+regulation. Actual requirements may differ.
+
+ACADEMIC REGULATIONS
+
+Credit Hours
+Courses have a stated number of credit hours representing their expected
+academic workload. Check the course description when planning a term. The
+specific credit-hour value for a course is set in its fictional course listing.
+
+Marks and Grading
+Each course has three assessed components: assignments, a midterm, and a final
+exam. Each component is marked from 0 to 100. The overall course mark is the
+arithmetic mean of the three component marks, with each component weighted
+equally.
+
+Illustrative grade bands:
+- A: 85 or above
+- B: 70 or above and below 85
+- C: 60 or above and below 70
+- D: 50 or above and below 60
+- F: below 50
+
+Passing Requirements
+An overall course mark of 50 or higher is a pass. A mark below 50 is not a
+pass. No separate minimum for an individual component is assumed in this
+demonstration.
+
+Academic Warnings
+For this example, a student whose overall mark in a course is below 60 may
+receive an academic warning and be encouraged to seek learning support. A
+warning is not the same as failing; the passing mark remains 50.
