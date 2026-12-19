@@ -1,13 +1,30 @@
 import json
+import re
 from pathlib import Path
 from typing import Any
 
-from openai import OpenAI, OpenAIError
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    AuthenticationError,
+    NotFoundError,
+    OpenAI,
+    OpenAIError,
+    PermissionDeniedError,
+    RateLimitError,
+)
 
-from src.config import get_openai_api_key, get_openai_model
+from src.config import (
+    get_openai_api_key,
+    get_openai_model,
+    get_openai_reasoning_effort,
+)
 from src.document_loader import chunk_documents, load_documents
 from src.retriever import build_tfidf_index, retrieve_relevant_chunks
+from src.token_tracker import SESSION_TOKEN_TRACKER
 from src.university_tools import (
+    STUDENT_RESULT_TOOL_NAMES,
     UNIVERSITY_TOOL_SCHEMAS,
     execute_university_tool,
 )
@@ -16,6 +33,7 @@ DEFAULT_DOCUMENT_DIRECTORY = (
     Path(__file__).resolve().parents[1] / "data" / "documents"
 )
 MAX_TOOL_ROUNDS = 3
+_SAFE_ERROR_FIELD = re.compile(r"^[A-Za-z0-9_.\[\]-]{1,80}$")
 
 SYSTEM_INSTRUCTIONS = """\
 You are the Smart University Assistant. The supplied university documents and
@@ -31,9 +49,10 @@ give general explanations only when clearly distinguished from documented
 university policy. Mention the source filename when referring to a policy.
 
 For individual student results, use the provided local student tools. Never
-invent student records or calculate or infer a student's result yourself.
-Explain tool results faithfully, and clearly report when a tool cannot find a
-student record.
+guess or generate a student ID. Pass the exact student ID or full name supplied
+by the user to the tool; it will look up the record in the fictional CSV.
+Never calculate or infer a student's result yourself. Explain tool results
+faithfully, and ask for the student ID if a name matches multiple records.
 """
 
 
@@ -63,13 +82,66 @@ def send_messages(
     if tools is not None:
         request["tools"] = tools
         request["tool_choice"] = "auto"
+    reasoning_effort = get_openai_reasoning_effort()
+    if reasoning_effort is not None:
+        request["reasoning_effort"] = reasoning_effort
 
     try:
-        return configured_client.chat.completions.create(**request)
+        response = configured_client.chat.completions.create(**request)
+    except AuthenticationError:
+        raise AssistantError(
+            "OpenAI rejected the API key. Replace it with a valid key and retry."
+        ) from None
+    except PermissionDeniedError:
+        raise AssistantError(
+            "OpenAI denied access. Check the key's project permissions and "
+            "model access."
+        ) from None
+    except NotFoundError:
+        raise AssistantError(
+            "OpenAI could not find the requested model. Check OPENAI_MODEL "
+            "and confirm the model is available to your account."
+        ) from None
+    except RateLimitError:
+        raise AssistantError(
+            "OpenAI reported a rate or quota limit. Check usage limits and "
+            "billing before retrying."
+        ) from None
+    except APITimeoutError:
+        raise AssistantError(
+            "The OpenAI request timed out. Please try again."
+        ) from None
+    except APIConnectionError:
+        raise AssistantError(
+            "Could not connect to OpenAI. Check your network and try again."
+        ) from None
+    except APIStatusError as error:
+        diagnostic = _safe_api_error_diagnostic(error)
+        suffix = f" ({diagnostic})" if diagnostic else ""
+        raise AssistantError(
+            f"OpenAI returned an HTTP {error.status_code} error{suffix}."
+        ) from None
     except OpenAIError:
         raise AssistantError(
             "The OpenAI request failed. Please check the service and try again."
         ) from None
+    SESSION_TOKEN_TRACKER.record_response(response)
+    return response
+
+
+def _safe_api_error_diagnostic(error: APIStatusError) -> str:
+    """Extract only safe structured identifiers, never the API error message."""
+    body = error.body
+    details = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(details, dict):
+        return ""
+
+    fields = []
+    for name in ("code", "param"):
+        value = details.get(name)
+        if isinstance(value, str) and _SAFE_ERROR_FIELD.fullmatch(value):
+            fields.append(f"{name}={value}")
+    return ", ".join(fields)
 
 
 class UniversityAssistant:
@@ -106,11 +178,23 @@ class UniversityAssistant:
         chunks = chunk_documents(documents)
         self.index = build_tfidf_index(chunks)
         self._history: list[dict[str, Any]] = []
+        self._last_sources: list[str] = []
+        self._last_student_sources: list[str] = []
 
     @property
     def history(self) -> list[dict[str, Any]]:
         """Return a copy of the bounded conversation history."""
         return [message.copy() for message in self._history]
+
+    @property
+    def last_sources(self) -> list[str]:
+        """Return university document filenames used for the latest question."""
+        return self._last_sources.copy()
+
+    @property
+    def last_student_sources(self) -> list[str]:
+        """Return fictional student-data sources used for the latest question."""
+        return self._last_student_sources.copy()
 
     def answer_question(self, question: str) -> str:
         """Retrieve context, handle local tool calls, and return a model answer."""
@@ -123,6 +207,10 @@ class UniversityAssistant:
             top_k=self.top_k,
             min_relevance=self.min_relevance,
         )
+        self._last_sources = list(
+            dict.fromkeys(chunk["filename"] for chunk in retrieved_chunks)
+        )
+        self._last_student_sources = []
         current_user_message = {
             "role": "user",
             "content": self._build_question_context(question, retrieved_chunks),
@@ -158,6 +246,11 @@ class UniversityAssistant:
                     tool_call.function.name,
                     tool_call.function.arguments,
                 )
+                if tool_call.function.name in STUDENT_RESULT_TOOL_NAMES:
+                    self._last_sources = []
+                    data_source = tool_result.get("data_source")
+                    if isinstance(data_source, str):
+                        self._last_student_sources = [data_source]
                 messages.append(
                     {
                         "role": "tool",

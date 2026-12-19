@@ -18,14 +18,22 @@ python -m pip install -r requirements.txt
 ```
 
 Copy `.env.example` to `.env` and replace its placeholders with your
-configuration before using AI features. The application does not need an API
-key just to start.
+configuration before using AI features. Set both token-price values to the
+provider's current prices per one million tokens for cost estimates. The
+application does not need an API key just to start.
+For GPT-6 Luna Chat Completions function calling, also set
+`OPENAI_REASONING_EFFORT=none` in `.env`.
 
 ## Run
 
 ```powershell
 python main.py
 ```
+
+The menu can answer questions from the sample university guides, analyze the
+fictional student CSV, calculate an individual student's average or pass
+status, and show session API usage. Token costs are estimates based on usage
+reported by the API and the configured prices; missing usage is not counted.
 
 ## Test
 

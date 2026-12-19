@@ -1,8 +1,9 @@
 import json
 from types import SimpleNamespace
 
+import httpx
 import pytest
-from openai import OpenAIError
+from openai import APIStatusError, AuthenticationError, OpenAIError
 
 from src.assistant import (
     AssistantError,
@@ -10,6 +11,7 @@ from src.assistant import (
     send_messages,
 )
 from src.config import ConfigurationError
+from src.token_tracker import TokenTracker
 
 
 def make_response(content=None, tool_calls=None):
@@ -60,6 +62,7 @@ def test_send_messages_requires_api_configuration(monkeypatch):
 def test_send_messages_uses_configured_model_and_mock_client(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-real")
     monkeypatch.setenv("OPENAI_MODEL", "configured-model")
+    monkeypatch.setenv("OPENAI_REASONING_EFFORT", "none")
     client, completions = make_client([make_response("Hello")])
 
     monkeypatch.setattr(
@@ -71,6 +74,7 @@ def test_send_messages_uses_configured_model_and_mock_client(monkeypatch):
 
     assert response.choices[0].message.content == "Hello"
     assert completions.calls[0]["model"] == "configured-model"
+    assert completions.calls[0]["reasoning_effort"] == "none"
 
 
 def test_send_messages_hides_openai_error_details():
@@ -84,6 +88,73 @@ def test_send_messages_hides_openai_error_details():
         )
 
     assert "secret-api-key-detail" not in str(error.value)
+
+
+def test_send_messages_reports_authentication_failure_without_details():
+    request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+    response = httpx.Response(401, request=request)
+    error = AuthenticationError(
+        "private authentication response",
+        response=response,
+        body={"message": "private authentication response"},
+    )
+    client, _ = make_client(error=error)
+
+    with pytest.raises(AssistantError, match="rejected the API key") as caught:
+        send_messages([], client=client, model="test-model")
+
+    assert "private authentication response" not in str(caught.value)
+
+
+def test_http_error_includes_safe_code_and_parameter_only():
+    request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+    response = httpx.Response(400, request=request)
+    error = APIStatusError(
+        "private error text",
+        response=response,
+        body={
+            "error": {
+                "code": "unsupported_value",
+                "param": "reasoning_effort",
+                "message": "private error text",
+            }
+        },
+    )
+    client, _ = make_client(error=error)
+
+    with pytest.raises(AssistantError) as caught:
+        send_messages([], client=client, model="test-model")
+
+    assert "HTTP 400" in str(caught.value)
+    assert "code=unsupported_value" in str(caught.value)
+    assert "param=reasoning_effort" in str(caught.value)
+    assert "private error text" not in str(caught.value)
+
+
+def test_successful_api_responses_update_the_session_tracker(monkeypatch):
+    monkeypatch.setenv("INPUT_COST_PER_1M_TOKENS", "2")
+    monkeypatch.setenv("OUTPUT_COST_PER_1M_TOKENS", "4")
+    tracker = TokenTracker()
+    monkeypatch.setattr("src.assistant.SESSION_TOKEN_TRACKER", tracker)
+    client, _ = make_client(
+        [
+            SimpleNamespace(
+                usage=SimpleNamespace(prompt_tokens=15, completion_tokens=5)
+            ),
+            SimpleNamespace(
+                usage=SimpleNamespace(prompt_tokens=25, completion_tokens=10)
+            ),
+        ]
+    )
+
+    send_messages([], client=client, model="test-model")
+    send_messages([], client=client, model="test-model")
+
+    summary = tracker.get_summary()
+    assert summary["successful_responses"] == 2
+    assert summary["input_tokens"] == 40
+    assert summary["output_tokens"] == 15
+    assert summary["total_tokens"] == 55
 
 
 def test_answer_question_includes_retrieved_context_and_source(tmp_path):
@@ -129,7 +200,7 @@ def test_tool_result_is_returned_to_model_for_natural_language_answer(tmp_path):
         id="call-average",
         function=SimpleNamespace(
             name="calculate_student_average_tool",
-            arguments=json.dumps({"student_id": "SAMPLE-1001"}),
+            arguments=json.dumps({"student_name": "Amira Haddad"}),
         ),
     )
     client, completions = make_client(
@@ -138,7 +209,17 @@ def test_tool_result_is_returned_to_model_for_natural_language_answer(tmp_path):
             make_response("The sample student average is 91.67 (grade A)."),
         ]
     )
-    assistant = make_assistant(tmp_path, client)
+    documents_directory = tmp_path / "documents"
+    documents_directory.mkdir()
+    (documents_directory / "university_grades.txt").write_text(
+        "Course average marks are calculated from course assessments.",
+        encoding="utf-8",
+    )
+    assistant = UniversityAssistant(
+        client=client,
+        model="test-model",
+        document_directory=documents_directory,
+    )
 
     answer = assistant.answer_question(
         "What is the average and grade for student SAMPLE-1001?"
@@ -156,7 +237,16 @@ def test_tool_result_is_returned_to_model_for_natural_language_answer(tmp_path):
     result = json.loads(tool_messages[0]["content"])
     assert result["average"] == pytest.approx((92 + 88 + 95) / 3)
     assert result["grade"] == "A"
-    assert result["data_source"] == "fictional sample student CSV"
+    assert result["student_id"] == "SAMPLE-1001"
+    assert result["data_source"] == "Fictional student CSV data (students.csv)"
+    system_prompt = " ".join(
+        completions.calls[0]["messages"][0]["content"].split()
+    )
+    assert "Never guess or generate a student ID" in system_prompt
+    assert assistant.last_sources == []
+    assert assistant.last_student_sources == [
+        "Fictional student CSV data (students.csv)"
+    ]
 
 
 def test_assistant_explains_unknown_student_tool_result(tmp_path):

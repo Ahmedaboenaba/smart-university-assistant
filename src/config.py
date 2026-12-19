@@ -30,6 +30,12 @@ def get_openai_model() -> str:
     return _get_required_value("OPENAI_MODEL")
 
 
+def get_openai_reasoning_effort() -> str | None:
+    """Return an optional reasoning effort setting for compatible models."""
+    value = os.getenv("OPENAI_REASONING_EFFORT", "").strip()
+    return value or None
+
+
 def _get_token_price(name: str) -> float:
     value = _get_required_value(name)
     try:
